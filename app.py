@@ -13,6 +13,9 @@ st.set_page_config(
     layout="wide",
 )
 
+UCI_PAGE_URL = "https://archive.ics.uci.edu/dataset/240/human+activity+recognition+using+smartphones"
+UCI_ZIP_URL = "https://archive.ics.uci.edu/static/public/240/human+activity+recognition+using+smartphones.zip"
+
 ACTIVITY_NAMES = [
     "WALKING",
     "WALKING_UPSTAIRS",
@@ -44,7 +47,7 @@ def trapmf(x, a, b, c, d):
 def trimf(x, a, b, c):
     y = np.zeros_like(x, dtype=float)
     if b > a:
-        idx = (x >= a) & (x <= b)
+        idx = (x >= a) & (x < b)
         y[idx] = (x[idx] - a) / (b - a)
     if c > b:
         idx = (x > b) & (x <= c)
@@ -198,6 +201,7 @@ st.sidebar.success(
     "**Kelompok A6 — Kelas A**\n"
     "Institut Teknologi Kalimantan"
 )
+st.sidebar.markdown(f"🔗 [Sumber Dataset UCI (ID 240)]({UCI_PAGE_URL})")
 
 # ==============================================================================
 # HALAMAN 1: PROJECT OVERVIEW
@@ -244,10 +248,10 @@ if menu == "1. Project Overview":
         })
         st.dataframe(anggota_df, use_container_width=True, hide_index=True)
         st.markdown(
-            """
+            f"""
             * **Mata Kuliah:** Kecerdasan Buatan (TE2514031)
             * **Dosen Pengampu:** Happy Aprillia, S.ST., M.T., M.Eng., Ph.D.
-            * **Dataset:** UCI Machine Learning Repository (ID 240)
+            * **Sumber Dataset Resmi:** [UCI Machine Learning Repository (ID 240)]({UCI_PAGE_URL})
             """
         )
 
@@ -256,6 +260,10 @@ if menu == "1. Project Overview":
 # ==============================================================================
 elif menu == "2. Dataset Explorer (EDA)":
     st.header("2. Exploratory Data Analysis (Dataset UCI HAR ID 240)")
+    st.markdown(
+        f"**Sumber Resmi:** [Human Activity Recognition Using Smartphones — UCI ID 240]({UCI_PAGE_URL}) "
+        f"| [Unduh Arsip Dataset (.zip)]({UCI_ZIP_URL})"
+    )
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Total Sampel", "10.299")
@@ -265,6 +273,7 @@ elif menu == "2. Dataset Explorer (EDA)":
 
     st.subheader("Distribusi Sampel per Kelas (Split Anti-Leakage)")
     dist_df = pd.DataFrame({
+        "Kode UCI": [1, 2, 3, 4, 5, 6],
         "Aktivitas": ACTIVITY_NAMES,
         "Training (80%)": [981, 858, 789, 1029, 1099, 1125],
         "Validation (20%)": [245, 215, 197, 257, 275, 282],
@@ -273,7 +282,7 @@ elif menu == "2. Dataset Explorer (EDA)":
     dist_df["Total"] = dist_df["Training (80%)"] + dist_df["Validation (20%)"] + dist_df["Testing"]
     dist_df["Persentase (%)"] = (dist_df["Total"] / dist_df["Total"].sum() * 100).round(2)
 
-    col_tbl, col_chart = st.columns([1.15, 1])
+    col_tbl, col_chart = st.columns([1.2, 1])
     with col_tbl:
         st.dataframe(dist_df, use_container_width=True, hide_index=True)
     with col_chart:
@@ -601,7 +610,41 @@ elif menu == "7. Prediction / Simulation":
                 "Unggah file tersebut ke folder `artifacts/` untuk mengaktifkan pengujian 2.947 sampel asli."
             )
         else:
-            st.write("Pilih sampel data sensor uji asli dari dataset UCI HAR (2.947 sampel) untuk melihat output Model D dan evaluasi Mamdani Fuzzy:")
+            # --- PANEL REFERENSI SUMBER & KUNCI JAWABAN ---
+            with st.expander("📚 Sumber Dataset Resmi & Tabel Kunci Jawaban (Ground Truth UCI ID 240)", expanded=False):
+                st.markdown(
+                    f"""
+                    Data uji yang disimulasikan di bawah ini berasal langsung dari **2.947 rekaman sensor smartphone asli**
+                    pada dataset resmi **[UCI Human Activity Recognition Using Smartphones (ID 240)]({UCI_PAGE_URL})**
+                    ([Unduh arsip ZIP asli]({UCI_ZIP_URL})).
+                    * **Soal Ujian (`test/X_test.txt`):** 2.947 baris berisi 561 angka sensor (disaring GA menjadi 244 fitur untuk Model D).
+                    * **Kunci Jawaban Asli (`test/y_test.txt`):** Label aktivitas aktual (kode `1–6`) yang dilakukan relawan saat rekaman diambil.
+                    * **Peran Fuzzy (Model E):** Menilai tingkat keyakinan tebakan Model D **tanpa mengintip kunci jawaban**, hanya berdasarkan `P_max` dan `Margin`.
+                    """
+                )
+                col_map, col_gt = st.columns([0.85, 1.45])
+                with col_map:
+                    st.markdown("**Pemetaan Kode `activity_labels.txt`:**")
+                    map_df = pd.DataFrame({
+                        "Kode UCI (y_test)": [1, 2, 3, 4, 5, 6],
+                        "Indeks Model": [0, 1, 2, 3, 4, 5],
+                        "Nama Aktivitas": ACTIVITY_NAMES,
+                    })
+                    st.dataframe(map_df, use_container_width=True, hide_index=True)
+
+                with col_gt:
+                    st.markdown("**Daftar Kunci Jawaban (`test/y_test.txt`) vs Prediksi Model D:**")
+                    gt_df = pd.DataFrame({
+                        "Baris y_test": df_d["sample_index"] + 1,
+                        "Indeks Sampel": df_d["sample_index"],
+                        "Kode UCI": df_d["actual_label"] + 1,
+                        "Kunci Jawaban (Aktual)": [ACTIVITY_NAMES[i] for i in df_d["actual_label"]],
+                        "Prediksi Model D": [ACTIVITY_NAMES[i] for i in df_d["predicted_label"]],
+                        "Status": np.where(df_d["actual_label"] == df_d["predicted_label"], "Benar", "Salah"),
+                    })
+                    st.dataframe(gt_df, use_container_width=True, hide_index=True, height=230)
+
+            st.write("Pilih sampel data sensor uji asli dari dataset UCI HAR (2.947 sampel) untuk melihat perbandingan **Kunci Jawaban Asli**, **Prediksi Model D**, dan **Evaluasi Fuzzy Model E**:")
             col_f1, col_f2 = st.columns(2)
             with col_f1:
                 filter_status = st.selectbox(
@@ -635,17 +678,23 @@ elif menu == "7. Prediction / Simulation":
                 prob_cols = [f"prob_{a}" for a in ACTIVITY_NAMES]
                 probs = row[prob_cols].to_numpy(dtype=float)
 
-                actual_name = ACTIVITY_NAMES[int(row["actual_label"])]
-                pred_name = ACTIVITY_NAMES[int(row["predicted_label"])]
+                actual_id = int(row["actual_label"])
+                pred_id = int(row["predicted_label"])
+                actual_name = ACTIVITY_NAMES[actual_id]
+                pred_name = ACTIVITY_NAMES[pred_id]
                 fis_res = compute_mamdani_fis(probs)
 
-                st.markdown("---")
+                st.info(
+                    f"📌 **Referensi Ground Truth:** Sampel `#{int(sample_idx)}` berasal dari file **`test/y_test.txt` baris ke-{int(sample_idx) + 1}** "
+                    f"dengan kode asli UCI = **`{actual_id + 1}` (`{actual_name}`)** | [Verifikasi di Sumber UCI ID 240]({UCI_PAGE_URL})"
+                )
+
                 r1, r2, r3, r4 = st.columns(4)
-                r1.metric("Aktivitas Aktual", actual_name)
+                r1.metric("Kunci Jawaban (Aktual)", actual_name)
                 r2.metric(
                     "Prediksi Model D",
                     pred_name,
-                    "Benar" if actual_name == pred_name else "Salah",
+                    "Cocok (Benar)" if actual_name == pred_name else "Keliru (Salah)",
                     delta_color="normal" if actual_name == pred_name else "inverse",
                 )
                 r3.metric("Skor Fuzzy Confidence", f"{fis_res['score']:.4f}")
