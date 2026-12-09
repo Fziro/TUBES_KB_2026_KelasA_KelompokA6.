@@ -1,56 +1,147 @@
-import streamlit as st
-import pandas as pd
+import os
 import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import streamlit as st
 
-# Konfigurasi Halaman
+# ==============================================================================
+# KONFIGURASI HALAMAN
+# ==============================================================================
 st.set_page_config(
     page_title="Hybrid AI HAR - Kelompok A6",
     page_icon="🏃",
-    layout="wide"
+    layout="wide",
 )
 
-# Judul Utama
-st.title("🏃 Intelligent Human Activity Recognition (HAR) System")
-st.caption("Tugas Besar Kecerdasan Buatan (TE2514031) | Hybrid Intelligent System: GA + PSO + CNN-LSTM + Fuzzy Logic")
+ACTIVITY_NAMES = [
+    "WALKING",
+    "WALKING_UPSTAIRS",
+    "WALKING_DOWNSTAIRS",
+    "SITTING",
+    "STANDING",
+    "LAYING",
+]
 
-# Sidebar Navigasi (8 Menu Wajib Sesuai Panduan)
-st.sidebar.header("Navigasi Sistem")
-menu = st.sidebar.radio(
-    "Pilih Halaman:",
-    [
-        "1. Project Overview",
-        "2. Dataset Explorer (EDA)",
-        "3. GA Optimization",
-        "4. PSO Optimization",
-        "5. Neural Network (CNN-LSTM)",
-        "6. Fuzzy Inference System",
-        "7. Prediction / Simulation",
-        "8. Model Comparison",
-    ],
-)
+# ==============================================================================
+# MESIN MAMDANI FUZZY INFERENCE SYSTEM (PURE NUMPY — CEPAT & ANTI-ERROR)
+# ==============================================================================
+def trapmf(x, a, b, c, d):
+    y = np.zeros_like(x, dtype=float)
+    if b > a:
+        idx = (x >= a) & (x < b)
+        y[idx] = (x[idx] - a) / (b - a)
+    else:
+        y[x == a] = 1.0
+    y[(x >= b) & (x <= c)] = 1.0
+    if d > c:
+        idx = (x > c) & (x <= d)
+        y[idx] = (d - x[idx]) / (d - c)
+    else:
+        y[x == d] = 1.0
+    return np.clip(y, 0.0, 1.0)
 
-st.sidebar.markdown("---")
-st.sidebar.info(
-    "**Status Progres:** Minggu 13 (EDA, Baseline CNN-LSTM & GA Feature Selection)\n\n"
-    "**Kelompok A6 - Kelas A**\n"
-    "Institut Teknologi Kalimantan"
-)
 
-# ==========================================
-# DATA HASIL EKSPERIMEN GA (MINGGU 13)
-# ==========================================
+def trimf(x, a, b, c):
+    y = np.zeros_like(x, dtype=float)
+    if b > a:
+        idx = (x >= a) & (x <= b)
+        y[idx] = (x[idx] - a) / (b - a)
+    if c > b:
+        idx = (x > b) & (x <= c)
+        y[idx] = (c - x[idx]) / (c - b)
+    y[x == b] = 1.0
+    return np.clip(y, 0.0, 1.0)
+
+
+def compute_mamdani_fis(probs):
+    probs = np.asarray(probs, dtype=float)
+    s = np.sort(probs)
+    p_max = float(np.clip(s[-1], 1 / 6, 1.0))
+    p_second = float(s[-2])
+    margin_val = float(np.clip(p_max - p_second, 0.0, 1.0))
+
+    # Fuzzifikasi Input 1: Maximum Probability
+    pm_arr = np.array([p_max])
+    pm_low = float(trapmf(pm_arr, 1 / 6, 1 / 6, 0.30, 0.50)[0])
+    pm_med = float(trimf(pm_arr, 0.30, 0.55, 0.80)[0])
+    pm_high = float(trapmf(pm_arr, 0.65, 0.82, 1.00, 1.00)[0])
+
+    # Fuzzifikasi Input 2: Probability Margin
+    mg_arr = np.array([margin_val])
+    mg_low = float(trapmf(mg_arr, 0.00, 0.00, 0.10, 0.25)[0])
+    mg_med = float(trimf(mg_arr, 0.10, 0.35, 0.60)[0])
+    mg_high = float(trapmf(mg_arr, 0.30, 0.55, 1.00, 1.00)[0])
+
+    # 8 Aturan Mamdani (AND = min)
+    r1 = min(pm_low, mg_low)    # -> Low
+    r2 = min(pm_low, mg_med)    # -> Low
+    r3 = min(pm_low, mg_high)   # -> Moderate
+    r4 = min(pm_med, mg_low)    # -> Low
+    r5 = min(pm_med, mg_med)    # -> Moderate
+    r6 = min(pm_med, mg_high)   # -> High
+    r7 = min(pm_high, mg_med)   # -> High
+    r8 = min(pm_high, mg_high)  # -> High
+
+    # Agregasi Konsekuen (OR = max)
+    alpha_low = max(r1, r2, r4)
+    alpha_mod = max(r3, r5)
+    alpha_high = max(r6, r7, r8)
+
+    # Defuzzifikasi Centroid
+    u = np.linspace(0.0, 1.0, 1001)
+    mf_low = trapmf(u, 0.0, 0.0, 0.2, 0.4)
+    mf_mod = trimf(u, 0.2, 0.5, 0.8)
+    mf_high = trapmf(u, 0.6, 0.8, 1.0, 1.0)
+
+    agg = np.maximum.reduce([
+        np.minimum(alpha_low, mf_low),
+        np.minimum(alpha_mod, mf_mod),
+        np.minimum(alpha_high, mf_high),
+    ])
+
+    denom = np.sum(agg)
+    score = float(np.sum(agg * u) / denom) if denom > 1e-9 else 0.5
+
+    # Penentuan Kategori Output
+    sc_arr = np.array([score])
+    deg = {
+        "Low Confidence": float(trapmf(sc_arr, 0.0, 0.0, 0.2, 0.4)[0]),
+        "Moderate Confidence": float(trimf(sc_arr, 0.2, 0.5, 0.8)[0]),
+        "High Confidence": float(trapmf(sc_arr, 0.6, 0.8, 1.0, 1.0)[0]),
+    }
+    category = max(deg, key=deg.get)
+
+    return {
+        "p_max": p_max,
+        "p_second": p_second,
+        "margin": margin_val,
+        "score": score,
+        "category": category,
+        "degrees": deg,
+        "rules": [r1, r2, r3, r4, r5, r6, r7, r8],
+    }
+
+
+@st.cache_data
+def load_model_d_csv():
+    for path in [
+        "artifacts/model_d_test_probabilities.csv",
+        "model_d_test_probabilities.csv",
+    ]:
+        if os.path.exists(path):
+            return pd.read_csv(path)
+    return None
+
+
+# ==============================================================================
+# DATA EKSPERIMEN GA (MINGGU 13)
+# ==============================================================================
 ga_runs_df = pd.DataFrame({
     "Run": [1, 2, 3, 4, 5],
     "Seed": [42, 123, 202, 303, 404],
     "Best Fitness": [0.96420, 0.96602, 0.96287, 0.96438, 0.96388],
     "Fitur Terpilih": [272, 244, 264, 270, 268],
-    "Reduksi Fitur (%)": [
-        round((561 - 272) / 561 * 100, 2),
-        round((561 - 244) / 561 * 100, 2),
-        round((561 - 264) / 561 * 100, 2),
-        round((561 - 270) / 561 * 100, 2),
-        round((561 - 268) / 561 * 100, 2),
-    ],
+    "Reduksi Fitur (%)": [51.52, 56.51, 52.94, 51.87, 52.23],
 })
 
 ga_histories = {
@@ -76,11 +167,43 @@ ga_histories = {
     },
 }
 
-# ==========================================
+# ==============================================================================
+# HEADER & SIDEBAR NAVIGASI
+# ==============================================================================
+st.title("🏃 Intelligent Human Activity Recognition (HAR) System")
+st.caption(
+    "Tugas Besar Kecerdasan Buatan (TE2514031) | Hybrid Intelligent System: "
+    "GA + PSO + CNN-LSTM + Mamdani Fuzzy Logic"
+)
+
+st.sidebar.header("Navigasi Sistem")
+menu = st.sidebar.radio(
+    "Pilih Halaman:",
+    [
+        "1. Project Overview",
+        "2. Dataset Explorer (EDA)",
+        "3. GA Optimization",
+        "4. PSO Optimization",
+        "5. Neural Network (CNN-LSTM)",
+        "6. Fuzzy Inference System",
+        "7. Prediction / Simulation",
+        "8. Model Comparison",
+    ],
+)
+
+st.sidebar.markdown("---")
+st.sidebar.success(
+    "**Status Proyek:** FINAL (100% Terintegrasi)\n\n"
+    "**Model A–E:** Selesai\n"
+    "**Kelompok A6 — Kelas A**\n"
+    "Institut Teknologi Kalimantan"
+)
+
+# ==============================================================================
 # HALAMAN 1: PROJECT OVERVIEW
-# ==========================================
+# ==============================================================================
 if menu == "1. Project Overview":
-    st.header("Gambaran Umum Proyek & Arsitektur Sistem")
+    st.header("1. Gambaran Umum Proyek & Arsitektur Sistem")
     col1, col2 = st.columns([1.3, 1])
 
     with col1:
@@ -88,17 +211,17 @@ if menu == "1. Project Overview":
         st.write(
             "Pengenalan aktivitas fisik manusia (*Human Activity Recognition*) berbasis sensor "
             "smartphone (*accelerometer* dan *gyroscope*) memiliki dimensi fitur yang sangat besar (561 fitur). "
-            "Tanpa penyaringan fitur dan penyetelan arsitektur yang tepat, model prediksi rentan mengalami "
-            "komputasi lambat dan *overfitting*."
+            "Tanpa penyaringan fitur dan optimasi arsitektur yang tepat, model prediksi rentan mengalami "
+            "komputasi lambat, *overfitting*, dan ketidakpastian pada aktivitas transisi."
         )
-        st.subheader("Alur Kerja Sistem Hibrida (Pipeline)")
+        st.subheader("Alur Kerja Sistem Hibrida (End-to-End Pipeline)")
         st.markdown(
             """
             1. **Dataset UCI ID 240 & Preprocessing:** Normalisasi `StandardScaler` (*fit* hanya pada data latih untuk mencegah *data leakage*).
-            2. **Genetic Algorithm (GA):** Menyeleksi subset fitur sensor paling informatif dari 561 fitur *(Selesai - Minggu 13)*.
-            3. **Particle Swarm Optimization (PSO):** Mengoptimasi *hyperparameter* CNN-LSTM (*filter*, *kernel*, LSTM units, *dropout*, *learning rate*).
-            4. **CNN-LSTM:** Ekstraksi pola spasial-temporal untuk klasifikasi 6 aktivitas fisik.
-            5. **Fuzzy Inference System (FIS):** Mengolah probabilitas *softmax* menjadi tingkat keyakinan keputusan (*Activity Confidence*).
+            2. **Genetic Algorithm (GA):** Menyeleksi **244 fitur** sensor paling informatif dari 561 fitur (reduksi **56,51%**).
+            3. **Particle Swarm Optimization (PSO):** Mengoptimasi 5 *hyperparameter* CNN-LSTM (*filter, kernel, LSTM units, dropout, learning rate*).
+            4. **CNN-LSTM:** Ekstraksi pola spasial-temporal untuk klasifikasi 6 kelas aktivitas fisik.
+            5. **Mamdani Fuzzy Inference System (FIS):** Mengolah probabilitas *softmax* (`P_max` & `Margin`) menjadi tingkat keyakinan keputusan (*Low, Moderate, High Confidence*).
             """
         )
 
@@ -113,7 +236,7 @@ if menu == "1. Project Overview":
                 "Balin Priya Suhada",
             ],
             "Fokus Peran": [
-                "Pipeline & Baseline CNN-LSTM",
+                "Pipeline, EDA & Baseline CNN-LSTM",
                 "Genetic Algorithm (Feature Selection)",
                 "PSO Tuning & Evaluasi Model",
                 "Fuzzy Logic & Streamlit Dashboard",
@@ -128,11 +251,11 @@ if menu == "1. Project Overview":
             """
         )
 
-# ==========================================
+# ==============================================================================
 # HALAMAN 2: DATASET EXPLORER (EDA)
-# ==========================================
+# ==============================================================================
 elif menu == "2. Dataset Explorer (EDA)":
-    st.header("Exploratory Data Analysis (Dataset UCI HAR ID 240)")
+    st.header("2. Exploratory Data Analysis (Dataset UCI HAR ID 240)")
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Total Sampel", "10.299")
@@ -142,63 +265,48 @@ elif menu == "2. Dataset Explorer (EDA)":
 
     st.subheader("Distribusi Sampel per Kelas (Split Anti-Leakage)")
     dist_df = pd.DataFrame({
-        "Aktivitas": [
-            "WALKING",
-            "WALKING_UPSTAIRS",
-            "WALKING_DOWNSTAIRS",
-            "SITTING",
-            "STANDING",
-            "LAYING",
-        ],
+        "Aktivitas": ACTIVITY_NAMES,
         "Training (80%)": [981, 858, 789, 1029, 1099, 1125],
         "Validation (20%)": [245, 215, 197, 257, 275, 282],
         "Testing": [496, 471, 420, 491, 532, 537],
     })
     dist_df["Total"] = dist_df["Training (80%)"] + dist_df["Validation (20%)"] + dist_df["Testing"]
+    dist_df["Persentase (%)"] = (dist_df["Total"] / dist_df["Total"].sum() * 100).round(2)
 
-    col_tbl, col_chart = st.columns([1.1, 1])
+    col_tbl, col_chart = st.columns([1.15, 1])
     with col_tbl:
         st.dataframe(dist_df, use_container_width=True, hide_index=True)
     with col_chart:
         st.bar_chart(dist_df.set_index("Aktivitas")[["Training (80%)", "Validation (20%)", "Testing"]])
 
     st.success(
-        "Dataset tergolong seimbang (*balanced*) pada rentang 13,65% – 18,88% per kelas. "
-        "Normalisasi `StandardScaler` dilakukan hanya pada 5.881 data *Training* (mean ≈ 0, std ≈ 1) "
-        "untuk mencegah *data leakage*."
+        "Dataset tersebar seimbang (*balanced*) pada rentang 13,65% – 18,88% per kelas dengan 0 *missing values*. "
+        "Normalisasi `StandardScaler` dilakukan hanya pada 5.881 data *Training* untuk menjamin tidak ada *data leakage*."
     )
 
-# ==========================================
-# HALAMAN 3: GA OPTIMIZATION (MINGGU 13)
-# ==========================================
+# ==============================================================================
+# HALAMAN 3: GA OPTIMIZATION
+# ==============================================================================
 elif menu == "3. GA Optimization":
-    st.header("Genetic Algorithm (GA) — Feature Selection (Minggu 13)")
+    st.header("3. Genetic Algorithm (GA) — Feature Selection")
     st.write(
-        "Seleksi fitur menggunakan kromosom biner berdimensi 561 gen untuk mencari subset fitur sensor paling "
-        "informatif dengan fungsi objektif berbasis akurasi validasi dan penalti kompleksitas fitur ($\\alpha = 0.05$)."
+        "Seleksi fitur memakai kromosom biner 561 gen untuk mencari subset sensor paling informatif "
+        "dengan fungsi objektif berbasis akurasi validasi dan penalti jumlah fitur ($\\alpha = 0.05$)."
     )
-
-    # Ringkasan Metrik Utama
-    best_fit = ga_runs_df["Best Fitness"].max()
-    mean_fit = ga_runs_df["Best Fitness"].mean()
-    std_fit = ga_runs_df["Best Fitness"].std()
-    best_feat = int(ga_runs_df.loc[ga_runs_df["Best Fitness"].idxmax(), "Fitur Terpilih"])
-    red_pct = round((561 - best_feat) / 561 * 100, 2)
 
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Best Fitness Global", f"{best_fit:.5f}", "Seed 123")
-    m2.metric("Mean ± Std (5 Runs)", f"{mean_fit:.5f}", f"± {std_fit:.5f}")
-    m3.metric("Fitur Terbaik Terpilih", f"{best_feat} / 561", f"-{561 - best_feat} fitur")
-    m4.metric("Reduksi Dimensi", f"{red_pct}%", "Lebih efisien")
+    m1.metric("Best Fitness Global", "0.96602", "Seed 123")
+    m2.metric("Mean ± Std (5 Runs)", "0.96427", "± 0.00114")
+    m3.metric("Fitur Terpilih", "244 / 561", "-317 fitur")
+    m4.metric("Reduksi Dimensi", "56.51%", "Model B Acc: 86.77%")
 
     st.markdown("---")
-
-    col_param, col_runs = st.columns([1, 1.4])
+    col_param, col_runs = st.columns([1, 1.35])
     with col_param:
         st.subheader("Parameter GA")
         param_df = pd.DataFrame({
             "Parameter": [
-                "Jumlah Fitur (Gen)",
+                "Representasi Kromosom",
                 "Ukuran Populasi",
                 "Jumlah Generasi",
                 "Crossover Rate (pc)",
@@ -208,11 +316,11 @@ elif menu == "3. GA Optimization":
                 "Independent Runs",
             ],
             "Nilai": [
-                "561 (Biner 0/1)",
+                "561 Gen Biner (0/1)",
                 "20 individu",
                 "15 generasi",
-                "0.80",
-                "0.00178 (≈ 1/561)",
+                "0.80 (One-Point)",
+                "0.00178 (1/561)",
                 "2 individu terbaik",
                 "0.05",
                 "5 Runs (Seed 42, 123, 202, 303, 404)",
@@ -223,101 +331,425 @@ elif menu == "3. GA Optimization":
     with col_runs:
         st.subheader("Rekapitulasi 5 Independent Runs")
         st.dataframe(ga_runs_df, use_container_width=True, hide_index=True)
-        st.caption(
-            f"Rata-rata fitur terpilih: **{ga_runs_df['Fitur Terpilih'].mean():.1f} fitur** "
-            f"(rata-rata reduksi **{ga_runs_df['Reduksi Fitur (%)'].mean():.2f}%**)."
-        )
+        st.caption("Rata-rata fitur terpilih: **263,6 fitur** (± 11,35), rata-rata reduksi **53,01%**.")
 
     st.markdown("---")
     st.subheader("Kurva Konvergensi GA per Generasi")
-    selected_seed = st.selectbox("Pilih Run / Seed untuk melihat grafik konvergensi:", list(ga_histories.keys()))
-
+    selected_seed = st.selectbox("Pilih Run / Seed:", list(ga_histories.keys()))
     hist_df = pd.DataFrame(ga_histories[selected_seed])
     hist_df.index = range(1, 16)
     hist_df.index.name = "Generasi"
-
     st.line_chart(hist_df)
 
-    st.info(
-        "**Analisis Konvergensi:** Pada seluruh 5 *seed* pengujian, nilai *Best Fitness* dan *Mean Fitness* "
-        "meningkat secara konsisten dari Generasi 1 hingga Generasi 15 dengan standar deviasi antar-run yang "
-        "sangat kecil (±0,00114). Hal ini membuktikan GA stabil dalam memangkas lebih dari separuh fitur sensor "
-        "yang redundan tanpa mengorbankan akurasi klasifikasi."
-    )
-
-# ==========================================
+# ==============================================================================
 # HALAMAN 4: PSO OPTIMIZATION
-# ==========================================
+# ==============================================================================
 elif menu == "4. PSO Optimization":
-    st.header("Particle Swarm Optimization (PSO) — Hyperparameter Tuning")
-    st.warning("🚧 Tahap ini dijadwalkan pada **Minggu 14**: Optimasi jumlah filter Conv1D, kernel size, unit LSTM, dropout, dan learning rate.")
-
-# ==========================================
-# HALAMAN 5: NEURAL NETWORK (CNN-LSTM)
-# ==========================================
-elif menu == "5. Neural Network (CNN-LSTM)":
-    st.header("Evaluasi Model Baseline CNN-LSTM (Minggu 12)")
-
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Test Accuracy (Baseline)", "81.51%")
-    c2.metric("Macro Avg F1-Score", "0.81")
-    c3.metric("Jumlah Fitur Input", "561 (Tanpa Seleksi)")
-
-    st.subheader("Arsitektur Baseline CNN-LSTM")
-    st.code(
-        "Input (561, 1) -> Conv1D(32, kernel=3, relu) -> MaxPooling1D(2) "
-        "-> LSTM(64) -> Dropout(0.3) -> Dense(6, softmax)\n"
-        "Optimizer: Adam | Epochs: 10 | Batch Size: 64",
-        language="text",
+    st.header("4. Particle Swarm Optimization (PSO) — Hyperparameter Tuning")
+    st.write(
+        "PSO digunakan untuk mencari kombinasi optimal 5 *hyperparameter* CNN-LSTM secara otomatis "
+        "dengan meminimalkan nilai *fitness* $= 1 - \\text{Validation Accuracy}$."
     )
+
+    p1, p2, p3, p4 = st.columns(4)
+    p1.metric("Best Fitness PSO", "0.13120", "1 - Val Acc")
+    p2.metric("Best Val Acc (Search)", "86.88%", "3 Epoch/Partikel")
+    p3.metric("Test Acc Model C", "85.34%", "+3.83% vs Baseline")
+    p4.metric("Macro F1 Model C", "0.8473", "561 Fitur")
+
+    st.markdown("---")
+    col_cfg, col_hp = st.columns([1, 1.3])
+    with col_cfg:
+        st.subheader("Konfigurasi Swarm PSO")
+        pso_cfg_df = pd.DataFrame({
+            "Parameter PSO": [
+                "Jumlah Partikel",
+                "Jumlah Iterasi",
+                "Dimensi Pencarian",
+                "Inertia Weight (w)",
+                "Cognitive Weight (c1)",
+                "Social Weight (c2)",
+                "Fungsi Fitness",
+            ],
+            "Nilai": [
+                "5 partikel",
+                "3 iterasi",
+                "5 hyperparameter",
+                "0.7",
+                "1.5",
+                "1.5",
+                "1 - Validation Accuracy",
+            ],
+        })
+        st.dataframe(pso_cfg_df, use_container_width=True, hide_index=True)
+
+    with col_hp:
+        st.subheader("Hyperparameter Terbaik Hasil PSO")
+        hp_df = pd.DataFrame({
+            "Hyperparameter": [
+                "Conv1D Filters",
+                "Kernel Size",
+                "LSTM Units",
+                "Dropout Rate",
+                "Learning Rate (Adam)",
+            ],
+            "Search Space": [
+                "[16, 128]",
+                "[2, 7]",
+                "[32, 128]",
+                "[0.1, 0.5]",
+                "[0.0001, 0.01]",
+            ],
+            "Baseline (Model A)": ["32", "3", "64", "0.300", "0.001000"],
+            "Optimal PSO (Model C & D)": ["48", "6", "96", "0.265", "0.003410"],
+        })
+        st.dataframe(hp_df, use_container_width=True, hide_index=True)
+
+    st.markdown("---")
+    st.subheader("Kurva Konvergensi Global Best Fitness PSO")
+    pso_conv_df = pd.DataFrame(
+        {"Global Best Fitness": [0.131203, 0.131203, 0.131203]},
+        index=[1, 2, 3],
+    )
+    pso_conv_df.index.name = "Iterasi"
+    st.line_chart(pso_conv_df)
     st.info(
-        "Model *baseline* mengenali aktivitas statis `LAYING` dengan sangat baik (F1-Score 1.00), "
-        "namun masih tumpang tindih pada gerakan dinamis (`WALKING` 0.70 & `WALKING_UPSTAIRS` 0.75). "
-        "Subset 244 fitur hasil GA (Minggu 13) akan digunakan untuk menyempurnakan pelatihan model selanjutnya."
+        "PSO langsung menemukan posisi optimal pada iterasi ke-1 (Validation Accuracy 86,88% pada evaluasi 3 epoch), "
+        "dan setelah dilatih ulang selama 30 epoch menghasilkan Test Accuracy **85,34%** (Model C)."
     )
 
-# ==========================================
-# HALAMAN 6: FUZZY INFERENCE SYSTEM
-# ==========================================
+# ==============================================================================
+# HALAMAN 5: NEURAL NETWORK (CNN-LSTM)
+# ==============================================================================
+elif menu == "5. Neural Network (CNN-LSTM)":
+    st.header("5. Arsitektur & Evaluasi Model CNN-LSTM")
+
+    tab_d, tab_bc, tab_a = st.tabs([
+        "Model D (GA + PSO + CNN-LSTM)",
+        "Model B (GA) & Model C (PSO)",
+        "Model A (Baseline)",
+    ])
+
+    with tab_d:
+        st.subheader("Model D — Hybrid GA (244 Fitur) + PSO Hyperparameters")
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Test Accuracy", "85.04%", "+3.53% vs Baseline")
+        c2.metric("Macro Precision", "0.8515")
+        c3.metric("Macro Recall", "0.8522")
+        c4.metric("Macro F1-Score", "0.8515")
+
+        st.code(
+            "Input (244, 1) -> Conv1D(48, kernel=6, relu) -> MaxPooling1D(2) "
+            "-> LSTM(96) -> Dropout(0.265) -> Dense(6, softmax)\n"
+            "Optimizer: Adam(lr=0.00341) | EarlyStopping(patience=5) | Max Epochs: 30",
+            language="text",
+        )
+
+        df_d = load_model_d_csv()
+        if df_d is not None:
+            st.subheader("Confusion Matrix Model D (2.947 Data Uji)")
+            y_t = df_d["actual_label"].to_numpy(dtype=int)
+            y_p = df_d["predicted_label"].to_numpy(dtype=int)
+            cm = np.zeros((6, 6), dtype=int)
+            for t_val, p_val in zip(y_t, y_p):
+                cm[t_val, p_val] += 1
+
+            fig, ax = plt.subplots(figsize=(7.5, 5.5))
+            im = ax.imshow(cm, cmap="Blues")
+            ax.set_xticks(range(6))
+            ax.set_yticks(range(6))
+            ax.set_xticklabels(ACTIVITY_NAMES, rotation=35, ha="right", fontsize=8)
+            ax.set_yticklabels(ACTIVITY_NAMES, fontsize=8)
+            ax.set_xlabel("Predicted Label")
+            ax.set_ylabel("Actual Label")
+            ax.set_title("Confusion Matrix — Model D (GA + PSO + CNN-LSTM)")
+            thresh = cm.max() / 2.0
+            for i in range(6):
+                for j in range(6):
+                    ax.text(
+                        j, i, str(cm[i, j]),
+                        ha="center", va="center",
+                        color="white" if cm[i, j] > thresh else "black",
+                        fontsize=9,
+                    )
+            fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+            plt.tight_layout()
+            st.pyplot(fig)
+            plt.close(fig)
+        else:
+            st.info("Unggah `artifacts/model_d_test_probabilities.csv` ke GitHub untuk menampilkan Confusion Matrix otomatis.")
+
+    with tab_bc:
+        col_b, col_c = st.columns(2)
+        with col_b:
+            st.subheader("Model B (GA + CNN-LSTM)")
+            st.metric("Test Accuracy", "86.77%", "+5.26% vs Baseline")
+            st.write("- **Input:** 244 fitur terpilih GA (Seed 123)")
+            st.write("- **Arsitektur:** Conv1D(32, k=3) → MaxPool(2) → LSTM(64) → Dropout(0.3)")
+            st.write("- **Precision / Recall / F1:** 0.8658 / 0.8642 / 0.8646")
+        with col_c:
+            st.subheader("Model C (PSO + CNN-LSTM)")
+            st.metric("Test Accuracy", "85.34%", "+3.83% vs Baseline")
+            st.write("- **Input:** 561 fitur utuh")
+            st.write("- **Arsitektur:** Conv1D(48, k=6) → MaxPool(2) → LSTM(96) → Dropout(0.265)")
+            st.write("- **Precision / Recall / F1:** 0.8582 / 0.8462 / 0.8473")
+
+    with tab_a:
+        st.subheader("Model A — Baseline CNN-LSTM (Minggu 12)")
+        st.metric("Test Accuracy", "81.51%", "561 Fitur, 10 Epoch")
+        st.code(
+            "Input (561, 1) -> Conv1D(32, kernel=3, relu) -> MaxPooling1D(2) "
+            "-> LSTM(64) -> Dropout(0.3) -> Dense(6, softmax)",
+            language="text",
+        )
+
+# ==============================================================================
+# HALAMAN 6: FUZZY INFERENCE SYSTEM (MODEL E)
+# ==============================================================================
 elif menu == "6. Fuzzy Inference System":
-    st.header("Fuzzy Inference System (FIS) — Activity Confidence")
-    st.warning("🚧 Tahap ini dijadwalkan pada **Minggu 15**: Pemetaan probabilitas *softmax* menjadi kategori keyakinan (Low, Medium, High Confidence).")
+    st.header("6. Mamdani Fuzzy Inference System (Model E — Activity Confidence)")
+    st.write(
+        "Lapisan *Fuzzy Logic* mengolah distribusi probabilitas *softmax* dari **Model D** menjadi indeks keyakinan "
+        "keputusan (*Activity Confidence*) agar sistem dapat membedakan prediksi yang pasti vs aktivitas transisi/ragu."
+    )
 
-# ==========================================
-# HALAMAN 7: PREDICTION / SIMULATION
-# ==========================================
+    f1, f2, f3, f4 = st.columns(4)
+    f1.metric("FIS ROC-AUC Score", "0.7025", "Benar vs Salah")
+    f2.metric("Mean Confidence (Benar)", "0.8004", "2.506 sampel")
+    f3.metric("Mean Confidence (Salah)", "0.6485", "441 sampel")
+    f4.metric("Akurasi High Confidence", "89.94%", "2.261 / 2.514 benar")
+
+    st.markdown("---")
+    st.subheader("Fungsi Keanggotaan (Membership Functions)")
+    fig, axes = plt.subplots(1, 3, figsize=(15, 3.8))
+
+    u_pm = np.linspace(1 / 6, 1.0, 500)
+    axes[0].plot(u_pm, trapmf(u_pm, 1 / 6, 1 / 6, 0.30, 0.50), label="Low", color="#e15759", lw=2)
+    axes[0].plot(u_pm, trimf(u_pm, 0.30, 0.55, 0.80), label="Medium", color="#f28e2b", lw=2)
+    axes[0].plot(u_pm, trapmf(u_pm, 0.65, 0.82, 1.00, 1.00), label="High", color="#4e79a7", lw=2)
+    axes[0].set_title("Input 1: Maximum Probability (P_max)")
+    axes[0].set_xlabel("Nilai P_max")
+    axes[0].set_ylabel("Derajat Keanggotaan")
+    axes[0].legend()
+    axes[0].grid(alpha=0.3)
+
+    u_mg = np.linspace(0.0, 1.0, 500)
+    axes[1].plot(u_mg, trapmf(u_mg, 0.00, 0.00, 0.10, 0.25), label="Low", color="#e15759", lw=2)
+    axes[1].plot(u_mg, trimf(u_mg, 0.10, 0.35, 0.60), label="Medium", color="#f28e2b", lw=2)
+    axes[1].plot(u_mg, trapmf(u_mg, 0.30, 0.55, 1.00, 1.00), label="High", color="#4e79a7", lw=2)
+    axes[1].set_title("Input 2: Probability Margin")
+    axes[1].set_xlabel("P_max - P_second")
+    axes[1].legend()
+    axes[1].grid(alpha=0.3)
+
+    u_cf = np.linspace(0.0, 1.0, 500)
+    axes[2].plot(u_cf, trapmf(u_cf, 0.0, 0.0, 0.2, 0.4), label="Low", color="#e15759", lw=2)
+    axes[2].plot(u_cf, trimf(u_cf, 0.2, 0.5, 0.8), label="Moderate", color="#f28e2b", lw=2)
+    axes[2].plot(u_cf, trapmf(u_cf, 0.6, 0.8, 1.0, 1.0), label="High", color="#59a14f", lw=2)
+    axes[2].set_title("Output: Activity Confidence")
+    axes[2].set_xlabel("Skor Confidence")
+    axes[2].legend()
+    axes[2].grid(alpha=0.3)
+
+    plt.tight_layout()
+    st.pyplot(fig)
+    plt.close(fig)
+
+    col_rules, col_eval = st.columns([1.1, 1])
+    with col_rules:
+        st.subheader("Basis Aturan Mamdani (8 Rules)")
+        rules_df = pd.DataFrame({
+            "Rule": [f"R{i}" for i in range(1, 9)],
+            "IF P_max": ["Low", "Low", "Low", "Medium", "Medium", "Medium", "High", "High"],
+            "AND Margin": ["Low", "Medium", "High", "Low", "Medium", "High", "Medium", "High"],
+            "THEN Confidence": ["Low", "Low", "Moderate", "Low", "Moderate", "High", "High", "High"],
+        })
+        st.dataframe(rules_df, use_container_width=True, hide_index=True)
+        st.caption(
+            "*Catatan matematis:* Kombinasi `P_max High` (≥ 0.65) + `Margin Low` (≤ 0.25) mustahil terjadi "
+            "karena jika probabilitas tertinggi ≥ 0.65, kelas kedua maksimal 0.35 sehingga margin minimal 0.30."
+        )
+
+    with col_eval:
+        st.subheader("Validasi FIS pada 2.947 Data Uji Model D")
+        fis_eval_df = pd.DataFrame({
+            "Kategori FIS": ["High Confidence", "Moderate Confidence", "Low Confidence"],
+            "Total Sampel": [2514, 274, 159],
+            "Prediksi Benar": [2261, 160, 85],
+            "Prediksi Salah": [253, 114, 74],
+            "Akurasi Kategori": ["89.94%", "58.39%", "53.46%"],
+        })
+        st.dataframe(fis_eval_df, use_container_width=True, hide_index=True)
+        st.bar_chart(fis_eval_df.set_index("Kategori FIS")[["Prediksi Benar", "Prediksi Salah"]])
+
+# ==============================================================================
+# HALAMAN 7: PREDICTION / SIMULATION (INTERAKTIF REAL-TIME)
+# ==============================================================================
 elif menu == "7. Prediction / Simulation":
-    st.header("Simulasi Prediksi Aktivitas Fisik")
-    st.warning("🚧 Fitur simulasi interaktif akan diaktifkan pada **Minggu 15** setelah model final (GA + PSO + CNN-LSTM + Fuzzy) disimpan.")
+    st.header("7. Simulasi Prediksi Aktivitas & Keputusan Fuzzy (Real-Time)")
 
-# ==========================================
-# HALAMAN 8: MODEL COMPARISON
-# ==========================================
+    tab_real, tab_manual = st.tabs([
+        "📊 Uji Sampel Asli UCI HAR (Model D + E)",
+        "🎛️ Simulasi Manual Probabilitas & Aturan Fuzzy",
+    ])
+
+    with tab_real:
+        df_d = load_model_d_csv()
+        if df_d is None:
+            st.warning(
+                "File `artifacts/model_d_test_probabilities.csv` belum ditemukan di repositori GitHub. "
+                "Unggah file tersebut ke folder `artifacts/` untuk mengaktifkan pengujian 2.947 sampel asli."
+            )
+        else:
+            st.write("Pilih sampel data sensor uji asli dari dataset UCI HAR (2.947 sampel) untuk melihat output Model D dan evaluasi Mamdani Fuzzy:")
+            col_f1, col_f2 = st.columns(2)
+            with col_f1:
+                filter_status = st.selectbox(
+                    "Filter Status Prediksi:",
+                    ["Semua Sampel (2.947)", "Hanya Prediksi Benar", "Hanya Prediksi Salah"],
+                )
+            with col_f2:
+                filter_act = st.selectbox(
+                    "Filter Aktivitas Aktual:",
+                    ["Semua Aktivitas"] + ACTIVITY_NAMES,
+                )
+
+            df_filtered = df_d.copy()
+            if filter_status == "Hanya Prediksi Benar":
+                df_filtered = df_filtered[df_filtered["actual_label"] == df_filtered["predicted_label"]]
+            elif filter_status == "Hanya Prediksi Salah":
+                df_filtered = df_filtered[df_filtered["actual_label"] != df_filtered["predicted_label"]]
+
+            if filter_act != "Semua Aktivitas":
+                act_id = ACTIVITY_NAMES.index(filter_act)
+                df_filtered = df_filtered[df_filtered["actual_label"] == act_id]
+
+            if len(df_filtered) == 0:
+                st.info("Tidak ada sampel yang cocok dengan kombinasi filter.")
+            else:
+                sample_idx = st.selectbox(
+                    f"Pilih Indeks Sampel Uji (tersedia {len(df_filtered)} sampel):",
+                    df_filtered["sample_index"].tolist(),
+                )
+                row = df_filtered[df_filtered["sample_index"] == sample_idx].iloc[0]
+                prob_cols = [f"prob_{a}" for a in ACTIVITY_NAMES]
+                probs = row[prob_cols].to_numpy(dtype=float)
+
+                actual_name = ACTIVITY_NAMES[int(row["actual_label"])]
+                pred_name = ACTIVITY_NAMES[int(row["predicted_label"])]
+                fis_res = compute_mamdani_fis(probs)
+
+                st.markdown("---")
+                r1, r2, r3, r4 = st.columns(4)
+                r1.metric("Aktivitas Aktual", actual_name)
+                r2.metric(
+                    "Prediksi Model D",
+                    pred_name,
+                    "Benar" if actual_name == pred_name else "Salah",
+                    delta_color="normal" if actual_name == pred_name else "inverse",
+                )
+                r3.metric("Skor Fuzzy Confidence", f"{fis_res['score']:.4f}")
+                r4.metric("Keputusan Model E", fis_res["category"].replace(" Confidence", ""))
+
+                col_bar, col_info = st.columns([1.3, 1])
+                with col_bar:
+                    st.subheader("Distribusi Probabilitas 6 Kelas (Output CNN-LSTM)")
+                    prob_df = pd.DataFrame({"Probabilitas": probs}, index=ACTIVITY_NAMES)
+                    st.bar_chart(prob_df)
+
+                with col_info:
+                    st.subheader("Detail Inferensi Mamdani FIS")
+                    st.write(f"- **Maximum Probability ($P_{{\\max}}$):** `{fis_res['p_max']:.4f}`")
+                    st.write(f"- **Second Probability ($P_2$):** `{fis_res['p_second']:.4f}`")
+                    st.write(f"- **Probability Margin:** `{fis_res['margin']:.4f}`")
+                    if fis_res["category"] == "High Confidence":
+                        st.success("**Status:** High Confidence — Prediksi sangat meyakinkan dan dapat langsung dicatat sistem.")
+                    elif fis_res["category"] == "Moderate Confidence":
+                        st.warning("**Status:** Moderate Confidence — Prediksi cukup baik namun terdapat kelas pesaing; disarankan pemantauan lanjutan.")
+                    else:
+                        st.error("**Status:** Low Confidence — Model ragu (kemungkinan fase transisi aktivitas); verifikasi ulang dengan *window* sensor berikutnya.")
+
+    with tab_manual:
+        st.write("Uji respons **Mamdani Fuzzy Inference System** secara langsung terhadap berbagai skenario probabilitas:")
+        preset = st.radio(
+            "Pilih Skenario Cepat:",
+            [
+                "A — Sangat Meyakinkan (P_max tinggi, margin lebar)",
+                "B — Ragu / Transisi (Dua kelas bersaing ketat)",
+                "C — Keyakinan Menengah",
+                "Custom (Atur Slider Sendiri)",
+            ],
+            horizontal=True,
+        )
+
+        if preset.startswith("A"):
+            p_in = np.array([0.01, 0.01, 0.01, 0.06, 0.90, 0.01])
+        elif preset.startswith("B"):
+            p_in = np.array([0.05, 0.05, 0.05, 0.43, 0.40, 0.02])
+        elif preset.startswith("C"):
+            p_in = np.array([0.55, 0.25, 0.08, 0.05, 0.04, 0.03])
+        else:
+            st.caption("Geser bobot probabilitas tiap aktivitas (otomatis dinormalisasi agar total = 1.0):")
+            scols = st.columns(3)
+            raw_vals = []
+            defaults = [0.75, 0.12, 0.05, 0.03, 0.03, 0.02]
+            for i, name in enumerate(ACTIVITY_NAMES):
+                with scols[i % 3]:
+                    raw_vals.append(st.slider(name, 0.0, 1.0, defaults[i], 0.01, key=f"sl_{name}"))
+            raw_arr = np.array(raw_vals, dtype=float)
+            p_in = raw_arr / raw_arr.sum() if raw_arr.sum() > 0 else np.ones(6) / 6.0
+
+        fis_sim = compute_mamdani_fis(p_in)
+        pred_act_sim = ACTIVITY_NAMES[int(np.argmax(p_in))]
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Aktivitas Terprediksi", pred_act_sim)
+        m2.metric("P_max / Margin", f"{fis_sim['p_max']:.3f} / {fis_sim['margin']:.3f}")
+        m3.metric("Activity Confidence", f"{fis_sim['score']:.4f}")
+        m4.metric("Kategori FIS", fis_sim["category"].replace(" Confidence", ""))
+
+        st.bar_chart(pd.DataFrame({"Probabilitas Ternormalisasi": p_in}, index=ACTIVITY_NAMES))
+
+# ==============================================================================
+# HALAMAN 8: MODEL COMPARISON (ABLATION STUDY)
+# ==============================================================================
 elif menu == "8. Model Comparison":
-    st.header("Perbandingan Performa 5 Model (Ablation Study)")
+    st.header("8. Perbandingan 5 Model Eksperimen (Ablation Study)")
 
     comp_df = pd.DataFrame({
-        "Model": [
-            "Model A: Baseline CNN-LSTM",
-            "Model B: GA + CNN-LSTM",
-            "Model C: PSO + CNN-LSTM",
-            "Model D: GA + PSO + CNN-LSTM",
-            "Model E: GA + PSO + CNN-LSTM + Fuzzy",
+        "Kode": ["Model A", "Model B", "Model C", "Model D", "Model E (Final)"],
+        "Konfigurasi": [
+            "Baseline CNN-LSTM",
+            "GA + CNN-LSTM",
+            "PSO + CNN-LSTM",
+            "GA + PSO + CNN-LSTM",
+            "GA + PSO + CNN-LSTM + Fuzzy",
         ],
-        "Jumlah Fitur": ["561", "244 (Reduksi 56,51%)", "561", "244", "244"],
-        "Status Progres": [
-            "Selesai (Minggu 12)",
-            "Seleksi GA Selesai (Minggu 13)",
-            "Target Minggu 14",
-            "Target Minggu 14",
-            "Target Minggu 15",
-        ],
-        "Metrik / Akurasi": [
-            "Test Acc: 81.51% (F1: 0.81)",
-            "GA Best Fitness: 0.96602 (Seed 123)",
-            "Menunggu Eksperimen PSO",
-            "Menunggu Eksperimen Hibrida",
-            "Menunggu Integrasi Fuzzy",
+        "Fitur": ["561", "244 (-56,51%)", "561", "244 (-56,51%)", "244 (-56,51%)"],
+        "Test Accuracy (%)": [81.51, 86.77, 85.34, 85.04, 85.04],
+        "Macro Precision": [0.8100, 0.8658, 0.8582, 0.8515, 0.8515],
+        "Macro Recall": [0.8100, 0.8642, 0.8462, 0.8522, 0.8522],
+        "Macro F1-Score": [0.8100, 0.8646, 0.8473, 0.8515, 0.8515],
+        "Nilai Tambah / Catatan": [
+            "Patokan awal tanpa optimasi",
+            "Akurasi & efisiensi tertinggi (+5,26%)",
+            "Optimasi hyperparameter PSO (+3,83%)",
+            "Fitur ringkas + tuning PSO (+3,53%)",
+            "Akurasi High Conf: 89,94% | ROC-AUC: 0,7025",
         ],
     })
     st.dataframe(comp_df, use_container_width=True, hide_index=True)
+
+    st.subheader("Visualisasi Perbandingan Test Accuracy (%)")
+    chart_acc = comp_df.set_index("Kode")[["Test Accuracy (%)"]]
+    st.bar_chart(chart_acc)
+
+    st.markdown("### Analisis Perbandingan & Temuan Kunci")
+    st.markdown(
+        """
+        1. **Efektivitas Optimasi terhadap Baseline:** Seluruh model teroptimasi (Model B, C, D, E) konsisten mengungguli **Model A Baseline (81,51%)** sebesar **+3,53% hingga +5,26%**.
+        2. **Dampak Seleksi Fitur GA (Model B — 86,77%):** Memangkas 317 fitur redundan (**reduksi 56,51%**) tidak hanya meringankan komputasi, tetapi juga menekan *noise* sensor sehingga menghasilkan akurasi tertinggi.
+        3. **Trade-off Hibrida GA + PSO (Model D — 85,04%):** Karena *hyperparameter* PSO (48 filter, 96 LSTM units, *lr* 0,00341) dicari pada ruang 561 fitur (Model C), kapasitasnya sedikit lebih besar untuk input 244 fitur sehingga akurasinya sedikit di bawah Model B, namun tetap jauh lebih akurat dan lebih ringan dibanding Baseline.
+        4. **Peran Kritis Lapisan Fuzzy (Model E):** Meskipun prediksi kelas tetap berasal dari Model D, lapisan Mamdani FIS berhasil memisahkan prediksi benar dan salah (**ROC-AUC 0,7025**). Pada 2.514 sampel berstatus **High Confidence**, akurasi meningkat dari **85,04% menjadi 89,94%**, sementara pada kategori **Low Confidence** tingkat kesalahannya mencapai **46,54%** sehingga sistem dapat memberi peringatan dini untuk aktivitas transisi.
+        """
+    )
