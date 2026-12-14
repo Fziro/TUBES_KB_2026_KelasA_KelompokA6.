@@ -6,12 +6,12 @@
 **Live Dashboard:** https://fziro-tubes-kb-2026-kelasa-kelompoka6-app-20ei7j.streamlit.app  
 
 ## Anggota Kelompok A6 (Kelas A — ITK)
-| NIM | Nama Mahasiswa | Fokus Peran |
+| NIM | Nama Mahasiswa | Kontribusi & Fokus Peran |
 | :--- | :--- | :--- |
-| 04231033 | Ferry Kurniawan | Pipeline, EDA, Preprocessing & Baseline CNN-LSTM |
-| 04231082 | Stepanus Pabarrung | Genetic Algorithm (Feature Selection) |
-| 04231052 | Muhammad Fadhilah Rahman | Particle Swarm Optimization & Evaluasi Model |
-| 04231015 | Balin Priya Suhada | Fuzzy Inference System & Streamlit Dashboard |
+| 04231033 | **Ferry Kurniawan** | Koordinator Pipeline, EDA & Baseline (Model A), Integrasi & Revisi Model D–E, Manajemen GitHub/Artefak, serta Pengembangan & Deployment Streamlit |
+| 04231082 | Stepanus Pabarrung | Implementasi Genetic Algorithm (Model B) dan Eksperimen Awal PSO (Model C) |
+| 04231052 | Muhammad Fadhilah Rahman | Pemaparan Presentasi Bagian PSO dan Arsitektur CNN-LSTM |
+| 04231015 | Balin Priya Suhada | Perancangan Draf Awal Fuzzy Inference System (Model E Tahap Awal) |
 
 ## Hasil Eksperimen Pembanding (5 Model)
 | Model | Fitur | Test Accuracy | Macro F1-Score | Catatan |
