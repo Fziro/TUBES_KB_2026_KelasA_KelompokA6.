@@ -240,11 +240,11 @@ if menu == "1. Project Overview":
                 "Muhammad Fadhilah Rahman",
                 "Balin Priya Suhada",
             ],
-            "Fokus Peran": [
-                "Pipeline, EDA & Baseline CNN-LSTM",
-                "Genetic Algorithm (Feature Selection)",
-                "PSO Tuning & Evaluasi Model",
-                "Fuzzy Logic & Streamlit Dashboard",
+            "Kontribusi & Fokus Peran": [
+                "Koordinator Pipeline, EDA & Model A, Integrasi & Revisi Model D–E, Manajemen GitHub, & Deployment Streamlit",
+                "Implementasi Genetic Algorithm (Model B) & Eksperimen Awal PSO (Model C)",
+                "Pemaparan Presentasi Bagian PSO & Arsitektur CNN-LSTM",
+                "Perancangan Draf Awal Fuzzy Inference System (Model E Tahap Awal)",
             ],
         })
         st.dataframe(anggota_df, use_container_width=True, hide_index=True)
