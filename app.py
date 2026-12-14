@@ -148,11 +148,11 @@ ga_runs_df = pd.DataFrame({
 })
 
 ga_histories = {
-    "Seed 123 (Terbaik - 244 Fitur)": {
+    "Seed 123 (Terbaik W13 - 244 Fitur)": {
         "Best Fitness": [0.95835, 0.96022, 0.96099, 0.96099, 0.96235, 0.96244, 0.96362, 0.96448, 0.96448, 0.96448, 0.96475, 0.96484, 0.96543, 0.96602, 0.96602],
         "Mean Fitness": [0.95199, 0.95464, 0.95827, 0.96041, 0.96089, 0.96109, 0.96173, 0.96207, 0.96256, 0.96288, 0.96320, 0.96342, 0.96391, 0.96426, 0.96409],
     },
-    "Seed 42 (272 Fitur — Model D/E Revisi)": {
+    "Seed 42 (Artefak Tersimpan - 272 Fitur | Model D & E Revisi)": {
         "Best Fitness": [0.95723, 0.95814, 0.95926, 0.96116, 0.96116, 0.96116, 0.96180, 0.96180, 0.96325, 0.96325, 0.96325, 0.96402, 0.96411, 0.96420, 0.96420],
         "Mean Fitness": [0.95216, 0.95530, 0.95653, 0.95734, 0.95733, 0.95711, 0.95790, 0.95907, 0.95980, 0.96127, 0.96224, 0.96274, 0.96283, 0.96311, 0.96341],
     },
@@ -342,6 +342,14 @@ elif menu == "3. GA Optimization":
         st.subheader("Rekapitulasi 5 Independent Runs")
         st.dataframe(ga_runs_df, use_container_width=True, hide_index=True)
         st.caption("Rata-rata fitur terpilih: **263,6 fitur** (± 11,35), rata-rata reduksi **53,01%**.")
+
+    st.info(
+        "📌 **Catatan Reproduksibilitas Artefak GA (244 vs 272 Fitur):** Pada eksperimen Minggu 13, **Run 2 (Seed 123 — 244 fitur)** "
+        "digunakan untuk evaluasi **Model B (86,77%)**. Namun, berkas artefak indeks fitur yang tersimpan permanen di repositori "
+        "(`artifacts/ga_selected_features.npy`) berasal dari **Run 1 (Seed 42 — 272 fitur, reduksi 51,52%)**. Karena menjalankan ulang GA "
+        "di *runtime* Colab berbeda menghasilkan sedikit pergeseran subset fitur akibat perbedaan presisi *solver*, integrasi akhir **Model D & E Revisi** "
+        "secara konsisten menggunakan artefak tersimpan **Run 1 (272 fitur)** agar seluruh artefak model, *scaler*, dan hasil evaluasi tetap 100% sinkron dan dapat direproduksi."
+    )
 
     st.markdown("---")
     st.subheader("Kurva Konvergensi GA per Generasi")
@@ -797,6 +805,18 @@ elif menu == "8. Model Comparison":
         ],
     })
     st.dataframe(comp_df, use_container_width=True, hide_index=True)
+
+    st.info(
+        "📝 **Catatan Transparansi Perbedaan Jumlah Fitur (Model B: 244 Fitur vs Model D & E Revisi: 272 Fitur):**\n\n"
+        "1. **Keterbatasan Artefak & Reproduksibilitas:** Subset **244 fitur (GA Run 2 — Seed 123)** dari eksperimen Minggu 13 tidak tersimpan "
+        "secara permanen sebagai berkas artefak di repositori; berkas yang berhasil tersimpan dan diverifikasi di GitHub (`artifacts/ga_selected_features.npy`) "
+        "adalah hasil **GA Run 1 — Seed 42 (272 fitur)**. Apabila GA dijalankan ulang di sesi Colab baru, perbedaan presisi *solver* pada *runtime* "
+        "menyebabkan daftar fitur yang terpilih sedikit bergeser (tidak 100% identik dengan Model B). Oleh karena itu, demi menjaga integritas dan konsistensi "
+        "antara artefak model (`.keras`), daftar fitur (`.npy`), dan hasil evaluasi, Model D & E Revisi menggunakan artefak tersimpan **272 fitur (Seed 42)**.\n"
+        "2. **Validitas Teknis:** Subset 272 fitur tetap merupakan hasil resmi eksperimen GA Kelompok A6 (reduksi **51,52%**, membuang 289 fitur redundan), "
+        "selaras dengan *global seed* proyek (`SEED = 42`), dan terbukti memberikan representasi spasial-temporal yang lebih kaya bagi arsitektur **2-Blok CNN-LSTM** "
+        "hingga mencapai akurasi uji tertinggi **88,80%** dan **High Confidence Fuzzy 92,55%**."
+    )
 
     st.subheader("Visualisasi Perbandingan Test Accuracy (%)")
     chart_acc = comp_df.set_index("Kode")[["Test Accuracy (%)"]]
